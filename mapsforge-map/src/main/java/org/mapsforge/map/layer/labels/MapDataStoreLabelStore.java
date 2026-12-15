@@ -71,13 +71,21 @@ public class MapDataStoreLabelStore implements LabelStore {
                 return new ArrayList<>();
             }
 
-            this.standardRenderer.processReadMapData(renderContext, mapReadResult);
+            processReadMapData(renderContext, mapReadResult);
 
             return renderContext.getLabels();
         } catch (Exception e) {
             return new ArrayList<>();
         }
 
+    }
+
+    /**
+     * Turns the data read for a window of tiles into labels in the render context.
+     * Override to change the data before it is rendered.
+     */
+    protected void processReadMapData(RenderContext renderContext, MapReadResult mapReadResult) {
+        this.standardRenderer.processReadMapData(renderContext, mapReadResult);
     }
 
 }

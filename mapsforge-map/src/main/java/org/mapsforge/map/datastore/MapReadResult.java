@@ -17,11 +17,11 @@
  */
 package org.mapsforge.map.datastore;
 
-import org.mapsforge.core.util.Utils;
-
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * An immutable container for the data returned from a MapDataStore.
@@ -44,9 +44,8 @@ public class MapReadResult {
     public final List<PointOfInterest> pois;
 
     public MapReadResult() {
-        // Note: LinkedList is used to maximize element removal performance when deduplicating!
-        this.ways = new LinkedList<>();
-        this.pois = new LinkedList<>();
+        this.ways = new ArrayList<>();
+        this.pois = new ArrayList<>();
     }
 
     public void add(PoiWayBundle poiWayBundle) {
@@ -65,12 +64,18 @@ public class MapReadResult {
     }
 
     public MapReadResult deduplicate() {
-        Collections.sort(this.ways);
-        Utils.deduplicateSorted(this.ways);
-
+        removeDuplicates(this.ways);
+        // Overlapping POIs on the same theme level are drawn in this order, so it can't depend on the file they come from.
         Collections.sort(this.pois);
-        Utils.deduplicateSorted(this.pois);
-
+        removeDuplicates(this.pois);
         return this;
+    }
+
+    private static <T> void removeDuplicates(List<T> items) {
+        Set<T> unique = new LinkedHashSet<>(items);
+        if (unique.size() != items.size()) {
+            items.clear();
+            items.addAll(unique);
+        }
     }
 }

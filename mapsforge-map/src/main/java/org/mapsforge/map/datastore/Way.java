@@ -20,7 +20,6 @@ import org.mapsforge.core.model.LatLong;
 import org.mapsforge.core.model.Tag;
 import org.mapsforge.core.model.Tile;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -136,6 +135,17 @@ public class Way implements Comparable<Way> {
 
     @Override
     public int hashCode() {
-        return Objects.hash(labelPosition, Arrays.deepHashCode(latLongs), layer, tags);
+        // Hashing every coordinate is slow, and the end points are enough to tell most ways apart.
+        int result = layer;
+        result = 31 * result + tags.hashCode();
+        result = 31 * result + latLongs.length;
+        for (LatLong[] part : latLongs) {
+            result = 31 * result + part.length;
+            if (part.length > 0) {
+                result = 31 * result + part[0].hashCode();
+                result = 31 * result + part[part.length - 1].hashCode();
+            }
+        }
+        return result;
     }
 }

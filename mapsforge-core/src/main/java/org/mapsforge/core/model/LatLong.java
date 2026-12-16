@@ -19,7 +19,6 @@ package org.mapsforge.core.model;
 import org.mapsforge.core.util.LatLongUtils;
 import org.mapsforge.core.util.Parameters;
 
-import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -93,7 +92,9 @@ public class LatLong implements Comparable<LatLong> {
 
     @Override
     public int hashCode() {
-        return Objects.hash(getLatitude(), getLongitude());
+        long latitudeBits = Double.doubleToLongBits(this.latitude);
+        long longitudeBits = Double.doubleToLongBits(this.longitude);
+        return 31 * (int) (latitudeBits ^ (latitudeBits >>> 32)) + (int) (longitudeBits ^ (longitudeBits >>> 32));
     }
 
     /**

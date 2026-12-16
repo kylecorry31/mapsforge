@@ -16,6 +16,7 @@
  */
 package org.mapsforge.map.layer.renderer;
 
+import org.mapsforge.core.model.LatLong;
 import org.mapsforge.core.model.Point;
 import org.mapsforge.core.model.Tag;
 import org.mapsforge.core.model.Tile;
@@ -44,7 +45,7 @@ public class PolylineContainer implements ShapeContainer {
     private final Tile lowerRight;
     private final Tile sourceTile;
     private final boolean isClosedWay;
-    private Way way;
+    private final Way way;
 
     public PolylineContainer(Way way, Tile upperLeft, Tile lowerRight) {
         this.coordinatesAbsolute = null;
@@ -71,6 +72,7 @@ public class PolylineContainer implements ShapeContainer {
         this.lowerRight = lowerRight;
         this.sourceTile = null;
         this.layer = 0;
+        this.way = null;
         isClosedWay = coordinates[0].equals(coordinates[coordinates.length - 1]);
     }
 
@@ -86,8 +88,7 @@ public class PolylineContainer implements ShapeContainer {
     }
 
     public Point[][] getCoordinatesAbsolute() {
-        // deferred evaluation as some PolyLineContainers will never be drawn. However,
-        // to save memory, after computing the absolute coordinates, the way is released.
+        // deferred evaluation as some PolyLineContainers will never be drawn.
         if (coordinatesAbsolute == null) {
             coordinatesAbsolute = new Point[way.latLongs.length][];
             for (int i = 0; i < way.latLongs.length; ++i) {
@@ -96,7 +97,6 @@ public class PolylineContainer implements ShapeContainer {
                     coordinatesAbsolute[i][j] = MercatorProjection.getPixelAbsolute(way.latLongs[i][j], upperLeft.mapSize);
                 }
             }
-            this.way = null;
         }
         return coordinatesAbsolute;
     }
@@ -104,7 +104,11 @@ public class PolylineContainer implements ShapeContainer {
     public Point[][] getCoordinatesRelativeToOrigin() {
         if (coordinatesRelativeToTile == null) {
             Point tileOrigin = upperLeft.getOrigin();
-            coordinatesRelativeToTile = new Point[getCoordinatesAbsolute().length][];
+            if (coordinatesAbsolute == null) {
+                coordinatesRelativeToTile = getCoordinatesRelativeTo(way, tileOrigin, upperLeft.mapSize);
+                return coordinatesRelativeToTile;
+            }
+            coordinatesRelativeToTile = new Point[coordinatesAbsolute.length][];
             for (int i = 0; i < coordinatesRelativeToTile.length; ++i) {
                 coordinatesRelativeToTile[i] = new Point[coordinatesAbsolute[i].length];
                 for (int j = 0; j < coordinatesRelativeToTile[i].length; ++j) {
@@ -113,6 +117,21 @@ public class PolylineContainer implements ShapeContainer {
             }
         }
         return coordinatesRelativeToTile;
+    }
+
+    private static Point[][] getCoordinatesRelativeTo(Way way, Point origin, long mapSize) {
+        Point[][] coordinates = new Point[way.latLongs.length][];
+        for (int i = 0; i < coordinates.length; ++i) {
+            LatLong[] latLongs = way.latLongs[i];
+            Point[] points = new Point[latLongs.length];
+            for (int j = 0; j < latLongs.length; ++j) {
+                double x = MercatorProjection.longitudeToPixelX(latLongs[j].longitude, mapSize) - origin.x;
+                double y = MercatorProjection.latitudeToPixelY(latLongs[j].latitude, mapSize) - origin.y;
+                points[j] = new Point(x, y);
+            }
+            coordinates[i] = points;
+        }
+        return coordinates;
     }
 
     public byte getLayer() {

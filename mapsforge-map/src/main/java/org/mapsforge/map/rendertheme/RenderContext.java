@@ -24,7 +24,6 @@ import org.mapsforge.map.layer.renderer.ShapePaintContainer;
 import org.mapsforge.map.rendertheme.rule.RenderTheme;
 
 import java.util.ArrayList;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -46,14 +45,15 @@ public class RenderContext {
     public final CanvasRasterer canvasRasterer;
 
     // Data generated for the rendering process
-    private List<List<ShapePaintContainer>> drawingLayer;
+    private int drawingLayer;
     protected final List<MapElementContainer> labels;
-    protected final List<List<List<ShapePaintContainer>>> ways;
+    // Indexed by layer, then level. Themes have hundreds of levels and most stay empty, so lists are created on first use.
+    protected final List<ShapePaintContainer>[][] ways;
 
 
     public RenderContext(RendererJob rendererJob, GraphicFactory graphicFactory) throws InterruptedException, ExecutionException {
         this.rendererJob = rendererJob;
-        this.labels = new LinkedList<>();
+        this.labels = new ArrayList<>();
         this.canvasRasterer = new CanvasRasterer(RenderContext.this, graphicFactory);
         this.renderTheme = rendererJob.renderThemeFuture.get();
         this.renderTheme.scaleTextSize(rendererJob.textScale, rendererJob.tile.zoomLevel);
@@ -71,25 +71,27 @@ public class RenderContext {
         } else if (layer >= RenderContext.LAYERS) {
             layer = RenderContext.LAYERS - 1;
         }
-        this.drawingLayer = this.ways.get(layer);
+        this.drawingLayer = layer;
     }
 
     public void addToCurrentDrawingLayer(int level, ShapePaintContainer element) {
-        this.drawingLayer.get(level).add(element);
+        addToDrawingLayer(this.drawingLayer, level, element);
     }
 
     public void addToDrawingLayer(int layer, int level, ShapePaintContainer element) {
-        this.ways.get(layer).get(level).add(element);
+        List<ShapePaintContainer>[] levels = this.ways[layer];
+        if (levels[level] == null) {
+            levels[level] = new ArrayList<>();
+        }
+        levels[level].add(element);
     }
 
     public void drawWays() {
-        int levelsPerLayer = this.ways.get(0).size();
-
-        for (int layer = 0, layers = this.ways.size(); layer < layers; ++layer) {
-            List<List<ShapePaintContainer>> shapePaintContainers = this.ways.get(layer);
-
-            for (int level = 0; level < levelsPerLayer; ++level) {
-                List<ShapePaintContainer> wayList = shapePaintContainers.get(level);
+        for (List<ShapePaintContainer>[] levels : this.ways) {
+            for (List<ShapePaintContainer> wayList : levels) {
+                if (wayList == null) {
+                    continue;
+                }
 
                 for (int index = wayList.size() - 1; index >= 0; --index) {
                     canvasRasterer.drawShapePaintContainer(wayList.get(index));
@@ -120,18 +122,9 @@ public class RenderContext {
         return this.rendererJob.otherTile(tile);
     }
 
-    private List<List<List<ShapePaintContainer>>> createWayLists() {
-        List<List<List<ShapePaintContainer>>> result = new ArrayList<>(LAYERS);
-        int levels = this.renderTheme.getLevels();
-
-        for (byte i = LAYERS - 1; i >= 0; --i) {
-            List<List<ShapePaintContainer>> innerWayList = new ArrayList<>(levels);
-            for (int j = levels - 1; j >= 0; --j) {
-                innerWayList.add(new ArrayList<ShapePaintContainer>(0));
-            }
-            result.add(innerWayList);
-        }
-        return result;
+    @SuppressWarnings("unchecked")
+    private List<ShapePaintContainer>[][] createWayLists() {
+        return (List<ShapePaintContainer>[][]) new List<?>[LAYERS][this.renderTheme.getLevels()];
     }
 
     /**

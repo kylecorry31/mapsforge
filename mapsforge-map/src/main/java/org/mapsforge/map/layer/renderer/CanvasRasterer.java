@@ -36,6 +36,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class CanvasRasterer {
     private static final int DEFAULT_TILE_BOUNDARY_ENLARGEMENT = 20;
 
+    /**
+     * Text outlines and path texts can extend past the boundary of their element by up to a few pixels.
+     */
+    private static final int LABEL_MARGIN = 32;
+
     private final RenderContext renderContext;
     private final Canvas canvas;
     private final Path path;
@@ -68,8 +73,11 @@ public class CanvasRasterer {
      * Input is assumed to already be sorted by drawing priority.
      */
     void drawMapElements(List<MapElementContainer> elements, Tile tile) {
+        Rectangle visibleArea = tile.getBoundaryAbsolute().enlarge(LABEL_MARGIN, LABEL_MARGIN, LABEL_MARGIN, LABEL_MARGIN);
         for (MapElementContainer element : elements) {
-            element.draw(canvas, tile.getOrigin(), this.symbolMatrix, Rotation.NULL_ROTATION);
+            if (element.intersects(visibleArea, Rotation.NULL_ROTATION)) {
+                element.draw(canvas, tile.getOrigin(), this.symbolMatrix, Rotation.NULL_ROTATION);
+            }
         }
     }
 

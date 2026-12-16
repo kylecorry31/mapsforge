@@ -17,13 +17,13 @@ package org.mapsforge.map.layer.labels;
 import org.mapsforge.core.graphics.GraphicFactory;
 import org.mapsforge.core.mapelements.MapElementContainer;
 import org.mapsforge.core.model.Tile;
+import org.mapsforge.core.util.LRUCache;
 import org.mapsforge.map.datastore.MapDataStore;
 import org.mapsforge.map.model.DisplayModel;
 import org.mapsforge.map.rendertheme.rule.RenderThemeFuture;
 
 import java.lang.ref.SoftReference;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -39,9 +39,14 @@ import java.util.concurrent.FutureTask;
  * Once rendering is complete, the cache is no longer needed and the memory can be reclaimed at the discretion of the system.
  * <p>
  * For this purpose, our implementation works as expected.
- * Additionally, it frees us from having to decide how much memory the (LRU) cache should use and when it should be returned to the system.
+ * The number of tiles is also limited, because Android only clears soft references once the app is about to run out of memory.
  */
 public class CachedMapDataStoreLabelStore extends MapDataStoreLabelStore {
+
+    /**
+     * The maximum number of tiles, enough for the visible tiles of a large screen and the tiles around them.
+     */
+    private static final int CACHE_SIZE = 256;
 
     protected final Object sync = new Object();
     protected SoftReference<Map<Integer, SoftReference<MyFutureTask>>> cache = null;
@@ -78,7 +83,7 @@ public class CachedMapDataStoreLabelStore extends MapDataStoreLabelStore {
             }
 
             if (map == null) {
-                map = new HashMap<>();
+                map = new LRUCache<>(CACHE_SIZE);
                 this.cache = new SoftReference<>(map);
             }
         }

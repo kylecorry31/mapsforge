@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Represents a closed polygon on the map.
  */
 public class Area extends RenderInstruction {
-    private boolean bitmapInvalid;
+    private volatile boolean bitmapCreated;
     private final Paint fill;
     private final int level;
     private final String relativePathPrefix;
@@ -110,6 +110,24 @@ public class Area extends RenderInstruction {
         }
     }
 
+    /**
+     * Must only be called by one thread at a time.
+     */
+    private void createShaderBitmap() {
+        if (!bitmapCreated) {
+            try {
+                shaderBitmap = createBitmap(relativePathPrefix, src, resourceProvider);
+                if (shaderBitmap != null) {
+                    fill.setBitmapShader(shaderBitmap);
+                    shaderBitmap.decrementRefCount();
+                }
+            } catch (IOException ioException) {
+                // no-op
+            }
+            bitmapCreated = true;
+        }
+    }
+
     private Paint getFillPaint() {
         return this.fill;
     }
@@ -129,29 +147,23 @@ public class Area extends RenderInstruction {
 
     @Override
     public void renderWay(RenderCallback renderCallback, final RenderContext renderContext, PolylineContainer way) {
-        synchronized (mySync) {
-            Paint fillPaint = getFillPaint();
-            if (shaderBitmap == null && !bitmapInvalid) {
-                try {
-                    shaderBitmap = createBitmap(relativePathPrefix, src, resourceProvider);
-                    if (shaderBitmap != null) {
-                        fillPaint.setBitmapShader(shaderBitmap);
-                        shaderBitmap.decrementRefCount();
-                    }
-                } catch (IOException ioException) {
-                    bitmapInvalid = true;
-                }
+        Paint fillPaint = getFillPaint();
+        if (!bitmapCreated) {
+            synchronized (mySync) {
+                createShaderBitmap();
             }
+        }
 
-            if (displayModel.getThemeCallback() != null) {
+        if (displayModel.getThemeCallback() != null) {
+            synchronized (mySync) {
                 fillPaint.setColor(displayModel.getThemeCallback().getColor(way, fillPaint.getColor()));
                 stroke.setColor(displayModel.getThemeCallback().getColor(way, stroke.getColor()));
                 for (Paint stroke : strokes.values()) {
                     stroke.setColor(displayModel.getThemeCallback().getColor(way, stroke.getColor()));
                 }
             }
-            renderCallback.renderArea(renderContext, fillPaint, getStrokePaint(renderContext.rendererJob.tile.zoomLevel), this.level, way);
         }
+        renderCallback.renderArea(renderContext, fillPaint, getStrokePaint(renderContext.rendererJob.tile.zoomLevel), this.level, way);
     }
 
     @Override

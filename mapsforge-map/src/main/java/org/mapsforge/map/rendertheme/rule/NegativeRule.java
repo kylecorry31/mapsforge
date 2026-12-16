@@ -17,6 +17,7 @@ package org.mapsforge.map.rendertheme.rule;
 import org.mapsforge.core.model.Tag;
 
 import java.util.List;
+import java.util.Set;
 
 class NegativeRule extends Rule {
 
@@ -39,6 +40,14 @@ class NegativeRule extends Rule {
 
         this.attributeMatcher = attributeMatcher;
         this.exclusive = exclusive;
+    }
+
+    @Override
+    boolean collectOwnKeys(Set<Integer> keyCodes) {
+        for (int key : this.attributeMatcher.keyList) {
+            keyCodes.add(key);
+        }
+        return true;
     }
 
     @Override

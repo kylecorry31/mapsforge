@@ -200,6 +200,11 @@ public class Caption extends RenderInstruction {
     }
 
     @Override
+    public boolean isLabel() {
+        return true;
+    }
+
+    @Override
     public void renderNode(RenderCallback renderCallback, final RenderContext renderContext, PointOfInterest poi) {
         if (Display.NEVER == this.display) {
             return;

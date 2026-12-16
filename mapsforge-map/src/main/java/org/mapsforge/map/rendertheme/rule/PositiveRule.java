@@ -17,6 +17,7 @@ package org.mapsforge.map.rendertheme.rule;
 import org.mapsforge.core.model.Tag;
 
 import java.util.List;
+import java.util.Set;
 
 class PositiveRule extends Rule {
 
@@ -28,6 +29,17 @@ class PositiveRule extends Rule {
 
         this.keyMatcher = keyMatcher;
         this.valueMatcher = valueMatcher;
+    }
+
+    @Override
+    boolean collectOwnKeys(Set<Integer> keyCodes) {
+        if (this.keyMatcher instanceof KeyMatcher) {
+            for (int key : ((KeyMatcher) this.keyMatcher).keys) {
+                keyCodes.add(key);
+            }
+            return true;
+        }
+        return this.valueMatcher == AnyMatcher.INSTANCE;
     }
 
     @Override

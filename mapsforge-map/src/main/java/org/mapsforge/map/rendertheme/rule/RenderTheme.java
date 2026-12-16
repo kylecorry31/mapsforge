@@ -19,7 +19,6 @@
 package org.mapsforge.map.rendertheme.rule;
 
 import org.mapsforge.core.model.Tag;
-import org.mapsforge.core.util.LRUCache;
 import org.mapsforge.core.util.Utils;
 import org.mapsforge.map.datastore.PointOfInterest;
 import org.mapsforge.map.layer.hills.HillsRenderConfig;
@@ -31,9 +30,13 @@ import org.mapsforge.map.rendertheme.renderinstruction.Hillshading;
 import org.mapsforge.map.rendertheme.renderinstruction.RenderInstruction;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A RenderTheme defines how ways and nodes are drawn.
@@ -48,11 +51,12 @@ public class RenderTheme {
     private volatile int levels;
     private final int mapBackground;
     private final int mapBackgroundOutside;
-    private final LRUCache<Integer, RenderInstruction[]> wayMatchingCache;
-    private final LRUCache<Integer, RenderInstruction[]> poiMatchingCache;
+    private final Map<Integer, RenderInstruction[]> wayMatchingCache;
+    private final Map<Integer, RenderInstruction[]> poiMatchingCache;
 
     // Note: rulesList and hillShadings are not synchronized because it seems they are not being updated once the theme is loaded.
     private final ArrayList<Rule> rulesList; // NOPMD we need specific interface
+    private int[] ruleKeyCodes;
     private final ArrayList<Hillshading> hillShadings = new ArrayList<>(); // NOPMD specific interface for trimToSize
 
     private final Map<Byte, Float> strokeScales = new HashMap<>();
@@ -65,21 +69,17 @@ public class RenderTheme {
         this.mapBackground = renderThemeBuilder.mapBackground;
         this.mapBackgroundOutside = renderThemeBuilder.mapBackgroundOutside;
         this.rulesList = new ArrayList<>();
-        this.poiMatchingCache = new LRUCache<>(MATCHING_CACHE_SIZE);
-        this.wayMatchingCache = new LRUCache<>(MATCHING_CACHE_SIZE);
+        this.poiMatchingCache = new ConcurrentHashMap<>();
+        this.wayMatchingCache = new ConcurrentHashMap<>();
     }
 
     /**
      * Must be called when this RenderTheme gets destroyed to clean up and free resources.
      */
     public void destroy() {
-        synchronized (this.poiMatchingCache) {
-            this.poiMatchingCache.clear();
-        }
+        this.poiMatchingCache.clear();
 
-        synchronized (this.wayMatchingCache) {
-            this.wayMatchingCache.clear();
-        }
+        this.wayMatchingCache.clear();
 
         for (Rule r : this.rulesList) {
             r.destroy();
@@ -151,10 +151,7 @@ public class RenderTheme {
         // check cached instructions
         int matchingCacheKey = computeMatchingCacheKey(poi.tags, renderContext.rendererJob.tile.zoomLevel, Closed.NO);
 
-        final RenderInstruction[] instructions;
-        synchronized (this.poiMatchingCache) {
-            instructions = this.poiMatchingCache.get(matchingCacheKey);
-        }
+        final RenderInstruction[] instructions = this.poiMatchingCache.get(matchingCacheKey);
         if (instructions != null) {
             //noinspection ForLoopReplaceableByForEach
             for (int i = 0; i < instructions.length; ++i) {
@@ -171,9 +168,10 @@ public class RenderTheme {
         RenderInstruction[] matchingListA = new RenderInstruction[matchingList.size()];
         matchingList.toArray(matchingListA);
 
-        synchronized (this.poiMatchingCache) {
-            this.poiMatchingCache.put(matchingCacheKey, matchingListA);
+        if (this.poiMatchingCache.size() >= MATCHING_CACHE_SIZE) {
+            this.poiMatchingCache.clear();
         }
+        this.poiMatchingCache.put(matchingCacheKey, matchingListA);
     }
 
     /**
@@ -230,35 +228,49 @@ public class RenderTheme {
         for (int i = 0, n = this.rulesList.size(); i < n; ++i) {
             this.rulesList.get(i).onComplete();
         }
+        this.ruleKeyCodes = findRuleKeyCodes();
+    }
+
+    /**
+     * @param shapes whether instructions that draw shapes count.
+     * @param labels whether instructions that add labels or symbols count.
+     * @return true if this RenderTheme has an instruction for ways with the given tags.
+     */
+    public boolean hasWayInstruction(List<Tag> tags, byte zoomLevel, boolean shapes, boolean labels) {
+        return hasInstruction(getWayInstructions(tags, zoomLevel, Closed.NO), shapes, labels)
+                || hasInstruction(getWayInstructions(tags, zoomLevel, Closed.YES), shapes, labels);
+    }
+
+    private static boolean hasInstruction(RenderInstruction[] instructions, boolean shapes, boolean labels) {
+        for (RenderInstruction instruction : instructions) {
+            if (instruction.isLabel() ? labels : shapes) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void matchWay(RenderCallback renderCallback, final RenderContext renderContext, Closed closed, PolylineContainer way) {
-        // check cached instructions
-        int matchingCacheKey = computeMatchingCacheKey(way.getTags(), way.getUpperLeft().zoomLevel, closed);
-
-        final RenderInstruction[] instructions;
-        synchronized (this.wayMatchingCache) {
-            instructions = this.wayMatchingCache.get(matchingCacheKey);
+        for (RenderInstruction instruction : getWayInstructions(way.getTags(), way.getUpperLeft().zoomLevel, closed)) {
+            instruction.renderWay(renderCallback, renderContext, way);
         }
-        if (instructions != null) {
-            //noinspection ForLoopReplaceableByForEach
-            for (int i = 0; i < instructions.length; ++i) {
-                instructions[i].renderWay(renderCallback, renderContext, way);
+    }
+
+    private RenderInstruction[] getWayInstructions(List<Tag> tags, byte zoomLevel, Closed closed) {
+        int matchingCacheKey = computeMatchingCacheKey(tags, zoomLevel, closed);
+        RenderInstruction[] instructions = this.wayMatchingCache.get(matchingCacheKey);
+        if (instructions == null) {
+            List<RenderInstruction> matchingList = new ArrayList<>();
+            for (int i = 0, n = rulesList.size(); i < n; i++) {
+                rulesList.get(i).matchWay(tags, zoomLevel, closed, matchingList);
             }
-            return;
+            instructions = matchingList.toArray(new RenderInstruction[0]);
+            if (this.wayMatchingCache.size() >= MATCHING_CACHE_SIZE) {
+                this.wayMatchingCache.clear();
+            }
+            this.wayMatchingCache.put(matchingCacheKey, instructions);
         }
-
-        // cache miss
-        List<RenderInstruction> matchingList = new ArrayList<>();
-        for (int i = 0, n = rulesList.size(); i < n; i++) {
-            rulesList.get(i).matchWay(renderCallback, way, way.getUpperLeft(), closed, matchingList, renderContext);
-        }
-        RenderInstruction[] matchingListA = new RenderInstruction[matchingList.size()];
-        matchingList.toArray(matchingListA);
-
-        synchronized (this.wayMatchingCache) {
-            this.wayMatchingCache.put(matchingCacheKey, matchingListA);
-        }
+        return instructions;
     }
 
     public void traverseRules(Rule.RuleVisitor visitor) {
@@ -275,20 +287,42 @@ public class RenderTheme {
     private static final int keyCodeName = Utils.hashTagParameter("name");
 
     /**
-     * Compute key for matching cached set of instructions.
+     * Compute key for matching cached set of instructions. Tags that no rule depends on are left out, so ways and nodes
+     * that only differ in them share their instructions.
      */
     private Integer computeMatchingCacheKey(List<Tag> tags, byte zoomLevel, Closed closed) {
         int result = 1;
         result = 31 * result + ((closed == null) ? 0 : closed.hashCode());
         if (tags != null) {
+            // Rules for any tag don't match elements without tags.
+            result = 31 * result + (tags.isEmpty() ? 0 : 1);
             for (int i = 0, n = tags.size(); i < n; i++) {
                 Tag tag = tags.get(i);
-                if (keyCodeName != tag.keyCode) {
-                    result = 31 * result + tag.hashCode();
+                if (this.ruleKeyCodes == null || Arrays.binarySearch(this.ruleKeyCodes, tag.keyCode) >= 0) {
+                    // Names are mostly unique, so only their presence is used.
+                    result = 31 * result + (keyCodeName == tag.keyCode ? keyCodeName : tag.hashCode());
                 }
             }
         }
         result = 31 * result + zoomLevel;
         return result;
+    }
+
+    /**
+     * @return the sorted codes of the tag keys that the rules depend on, or null if they depend on all keys.
+     */
+    private int[] findRuleKeyCodes() {
+        Set<Integer> keyCodes = new TreeSet<>();
+        for (Rule rule : this.rulesList) {
+            if (!rule.collectKeys(keyCodes)) {
+                return null;
+            }
+        }
+        int[] sortedKeyCodes = new int[keyCodes.size()];
+        int index = 0;
+        for (int keyCode : keyCodes) {
+            sortedKeyCodes[index++] = keyCode;
+        }
+        return sortedKeyCodes;
     }
 }

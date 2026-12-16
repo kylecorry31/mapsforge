@@ -17,9 +17,7 @@
 package org.mapsforge.map.rendertheme.rule;
 
 import org.mapsforge.core.model.Tag;
-import org.mapsforge.core.model.Tile;
 import org.mapsforge.map.datastore.PointOfInterest;
-import org.mapsforge.map.layer.renderer.PolylineContainer;
 import org.mapsforge.map.rendertheme.RenderCallback;
 import org.mapsforge.map.rendertheme.RenderContext;
 import org.mapsforge.map.rendertheme.renderinstruction.RenderInstruction;
@@ -28,6 +26,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public abstract class Rule {
 
@@ -93,35 +92,42 @@ public abstract class Rule {
         }
     }
 
+    /**
+     * Adds the codes of the tag keys this rule and its sub rules depend on.
+     *
+     * @return false if the rules depend on all keys.
+     */
+    boolean collectKeys(Set<Integer> keyCodes) {
+        boolean isComplete = collectOwnKeys(keyCodes);
+        for (Rule rule : this.subRules) {
+            isComplete &= rule.collectKeys(keyCodes);
+        }
+        return isComplete;
+    }
+
+    abstract boolean collectOwnKeys(Set<Integer> keyCodes);
+
     abstract boolean matchesNode(List<Tag> tags, byte zoomLevel);
 
     abstract boolean matchesWay(List<Tag> tags, byte zoomLevel, Closed closed);
 
     void matchNode(RenderCallback renderCallback, final RenderContext renderContext, List<RenderInstruction> matchingList, PointOfInterest pointOfInterest) {
-        synchronized (mySync) {
-            if (matchesNode(pointOfInterest.tags, renderContext.rendererJob.tile.zoomLevel)) {
-                for (int i = 0, n = this.renderInstructions.size(); i < n; ++i) {
-                    this.renderInstructions.get(i).renderNode(renderCallback, renderContext, pointOfInterest);
-                    matchingList.add(this.renderInstructions.get(i));
-                }
-                for (int i = 0, n = this.subRules.size(); i < n; ++i) {
-                    this.subRules.get(i).matchNode(renderCallback, renderContext, matchingList, pointOfInterest);
-                }
+        if (matchesNode(pointOfInterest.tags, renderContext.rendererJob.tile.zoomLevel)) {
+            for (int i = 0, n = this.renderInstructions.size(); i < n; ++i) {
+                this.renderInstructions.get(i).renderNode(renderCallback, renderContext, pointOfInterest);
+                matchingList.add(this.renderInstructions.get(i));
+            }
+            for (int i = 0, n = this.subRules.size(); i < n; ++i) {
+                this.subRules.get(i).matchNode(renderCallback, renderContext, matchingList, pointOfInterest);
             }
         }
     }
 
-    void matchWay(RenderCallback renderCallback, PolylineContainer way, Tile tile, Closed closed,
-                  List<RenderInstruction> matchingList, final RenderContext renderContext) {
-        synchronized (mySync) {
-            if (matchesWay(way.getTags(), tile.zoomLevel, closed)) {
-                for (int i = 0, n = this.renderInstructions.size(); i < n; ++i) {
-                    this.renderInstructions.get(i).renderWay(renderCallback, renderContext, way);
-                    matchingList.add(this.renderInstructions.get(i));
-                }
-                for (int i = 0, n = this.subRules.size(); i < n; ++i) {
-                    this.subRules.get(i).matchWay(renderCallback, way, tile, closed, matchingList, renderContext);
-                }
+    void matchWay(List<Tag> tags, byte zoomLevel, Closed closed, List<RenderInstruction> matchingList) {
+        if (matchesWay(tags, zoomLevel, closed)) {
+            matchingList.addAll(this.renderInstructions);
+            for (int i = 0, n = this.subRules.size(); i < n; ++i) {
+                this.subRules.get(i).matchWay(tags, zoomLevel, closed, matchingList);
             }
         }
     }

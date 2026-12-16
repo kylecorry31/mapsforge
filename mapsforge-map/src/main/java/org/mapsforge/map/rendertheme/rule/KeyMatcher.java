@@ -21,7 +21,7 @@ import java.util.List;
 
 class KeyMatcher implements AttributeMatcher {
 
-    private final int[] keys;
+    final int[] keys;
 
     KeyMatcher(List<String> keys) {
         this.keys = Utils.convertListString(keys);

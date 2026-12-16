@@ -21,7 +21,7 @@ import java.util.List;
 
 class NegativeMatcher implements AttributeMatcher {
 
-    private final int[] keyList;
+    final int[] keyList;
     private final int[] valueList;
 
     NegativeMatcher(List<String> keyList, List<String> valueList) {

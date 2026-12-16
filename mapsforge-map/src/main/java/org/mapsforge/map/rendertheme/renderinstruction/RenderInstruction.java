@@ -146,6 +146,13 @@ public abstract class RenderInstruction {
     }
 
     /**
+     * @return true if this instruction adds labels or symbols to the map, false if it draws a shape.
+     */
+    public boolean isLabel() {
+        return false;
+    }
+
+    /**
      * @param renderCallback a reference to the receiver of all render callbacks.
      * @param renderContext
      * @param poi

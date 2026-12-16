@@ -38,7 +38,7 @@ import java.util.regex.Pattern;
 public class Line extends RenderInstruction {
     private static final Pattern SPLIT_PATTERN = Pattern.compile(",");
 
-    private boolean bitmapCreated;
+    private volatile boolean bitmapCreated;
     private float dy;
     private final Map<Byte, Float> dyScaled;
     private final int level;
@@ -166,16 +166,18 @@ public class Line extends RenderInstruction {
 
     @Override
     public void renderWay(RenderCallback renderCallback, final RenderContext renderContext, PolylineContainer way) {
-        synchronized (mySync) {
-            getShaderBitmap();
-            Paint strokePaint = getStrokePaint(renderContext.rendererJob.tile.zoomLevel);
-
-            Float dyScale = this.dyScaled.get(renderContext.rendererJob.tile.zoomLevel);
-            if (dyScale == null) {
-                dyScale = this.dy;
+        if (!bitmapCreated) {
+            synchronized (mySync) {
+                getShaderBitmap();
             }
-            renderCallback.renderWay(renderContext, strokePaint, dyScale, curve, this.level, way);
         }
+        Paint strokePaint = getStrokePaint(renderContext.rendererJob.tile.zoomLevel);
+
+        Float dyScale = this.dyScaled.get(renderContext.rendererJob.tile.zoomLevel);
+        if (dyScale == null) {
+            dyScale = this.dy;
+        }
+        renderCallback.renderWay(renderContext, strokePaint, dyScale, curve, this.level, way);
     }
 
     @Override

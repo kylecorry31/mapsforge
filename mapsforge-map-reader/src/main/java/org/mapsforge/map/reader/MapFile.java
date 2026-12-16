@@ -176,6 +176,13 @@ public class MapFile extends MapDataStore {
     public static boolean wayFilterEnabled = true;
     public static int wayFilterDistance = 20;
 
+    /**
+     * The maximum distance in pixels between a way and the nodes that are left out of it, because they are not visible
+     * at the requested zoom level. This leads to performance gains, but 0 is required to read all nodes. It does not
+     * apply to {@link #readNamedWays(Tile, Tile, TagFilter)}.
+     */
+    public static double wayNodeTolerance = 0;
+
     private final IndexCache databaseIndexCache;
     private final long fileSize;
     private final FileChannel inputChannel;
@@ -394,7 +401,7 @@ public class MapFile extends MapDataStore {
         }
     }
 
-    private void decodeWayNodesDoubleDelta(LatLong[] waySegment, double tileLatitude, double tileLongitude, ReadBuffer readBuffer) {
+    private void decodeWayNodesDoubleDelta(WayNodeBuffer wayNodes, int numberOfWayNodes, double tileLatitude, double tileLongitude, ReadBuffer readBuffer) {
         // get the first way node latitude offset (VBE-S)
         double wayNodeLatitude = tileLatitude
                 + LatLongUtils.microdegreesToDegrees(readBuffer.readSignedInt());
@@ -404,12 +411,12 @@ public class MapFile extends MapDataStore {
                 + LatLongUtils.microdegreesToDegrees(readBuffer.readSignedInt());
 
         // store the first way node
-        waySegment[0] = new LatLong(wayNodeLatitude, wayNodeLongitude);
+        wayNodes.add(wayNodeLatitude, wayNodeLongitude);
 
         double previousSingleDeltaLatitude = 0;
         double previousSingleDeltaLongitude = 0;
 
-        for (int wayNodesIndex = 1; wayNodesIndex < waySegment.length; ++wayNodesIndex) {
+        for (int wayNodesIndex = 1; wayNodesIndex < numberOfWayNodes; ++wayNodesIndex) {
             // get the way node latitude double-delta offset (VBE-S)
             double doubleDeltaLatitude = LatLongUtils.microdegreesToDegrees(readBuffer.readSignedInt());
 
@@ -431,14 +438,14 @@ public class MapFile extends MapDataStore {
                 wayNodeLongitude = LatLongUtils.LONGITUDE_MAX;
             }
 
-            waySegment[wayNodesIndex] = new LatLong(wayNodeLatitude, wayNodeLongitude);
+            wayNodes.add(wayNodeLatitude, wayNodeLongitude);
 
             previousSingleDeltaLatitude = singleDeltaLatitude;
             previousSingleDeltaLongitude = singleDeltaLongitude;
         }
     }
 
-    private void decodeWayNodesSingleDelta(LatLong[] waySegment, double tileLatitude, double tileLongitude, ReadBuffer readBuffer) {
+    private void decodeWayNodesSingleDelta(WayNodeBuffer wayNodes, int numberOfWayNodes, double tileLatitude, double tileLongitude, ReadBuffer readBuffer) {
         // get the first way node latitude single-delta offset (VBE-S)
         double wayNodeLatitude = tileLatitude
                 + LatLongUtils.microdegreesToDegrees(readBuffer.readSignedInt());
@@ -448,9 +455,9 @@ public class MapFile extends MapDataStore {
                 + LatLongUtils.microdegreesToDegrees(readBuffer.readSignedInt());
 
         // store the first way node
-        waySegment[0] = new LatLong(wayNodeLatitude, wayNodeLongitude);
+        wayNodes.add(wayNodeLatitude, wayNodeLongitude);
 
-        for (int wayNodesIndex = 1; wayNodesIndex < waySegment.length; ++wayNodesIndex) {
+        for (int wayNodesIndex = 1; wayNodesIndex < numberOfWayNodes; ++wayNodesIndex) {
             // get the way node latitude offset (VBE-S)
             wayNodeLatitude = wayNodeLatitude + LatLongUtils.microdegreesToDegrees(readBuffer.readSignedInt());
 
@@ -466,7 +473,7 @@ public class MapFile extends MapDataStore {
                 wayNodeLongitude = LatLongUtils.LONGITUDE_MAX;
             }
 
-            waySegment[wayNodesIndex] = new LatLong(wayNodeLatitude, wayNodeLongitude);
+            wayNodes.add(wayNodeLatitude, wayNodeLongitude);
         }
     }
 
@@ -534,7 +541,9 @@ public class MapFile extends MapDataStore {
 
         boolean filterRequired = queryParameters.queryZoomLevel > subFileParameter.baseZoomLevel;
 
-        List<PointOfInterest> pois = processPOIs(tileLatitude, tileLongitude, poisOnQueryZoomLevel, boundingBox, filterRequired, readBuffer);
+        List<PointOfInterest> pois = Selector.NAMED_WAYS == selector
+                ? Collections.<PointOfInterest>emptyList()
+                : processPOIs(tileLatitude, tileLongitude, poisOnQueryZoomLevel, boundingBox, filterRequired, readBuffer);
         if (pois == null) {
             return null;
         }
@@ -585,6 +594,7 @@ public class MapFile extends MapDataStore {
         boolean queryReadWaterInfo = false;
 
         MapReadResult mapFileReadResult = new MapReadResult();
+        ReadBuffer readBuffer = new ReadBuffer(inputChannel);
 
         // read and process all blocks from top to bottom and from left to right
         for (long row = queryParameters.fromBlockY; row <= queryParameters.toBlockY; ++row) {
@@ -645,7 +655,6 @@ public class MapFile extends MapDataStore {
 
                 // seek to the current block in the map file
                 // read the current block into the buffer
-                ReadBuffer readBuffer = new ReadBuffer(inputChannel);
                 if (!readBuffer.readFromFile(subFileParameter.startAddress + currentBlockPointer, currentBlockSize)) {
                     // skip the current block
                     LOGGER.warning("reading current block has failed: " + currentBlockSize);
@@ -750,7 +759,8 @@ public class MapFile extends MapDataStore {
         return pois;
     }
 
-    private LatLong[][] processWayDataBlock(double tileLatitude, double tileLongitude, boolean doubleDeltaEncoding, ReadBuffer readBuffer) {
+    private LatLong[][] processWayDataBlock(double tileLatitude, double tileLongitude, boolean doubleDeltaEncoding,
+                                            WayNodeBuffer wayNodes, ReadBuffer readBuffer) {
         // get and check the number of way coordinate blocks (VBE-U)
         int numberOfWayCoordinateBlocks = readBuffer.readUnsignedInt();
         if (numberOfWayCoordinateBlocks < 1 || numberOfWayCoordinateBlocks > Short.MAX_VALUE) {
@@ -773,16 +783,14 @@ public class MapFile extends MapDataStore {
                 return null;
             }
 
-            // create the array which will store the current way segment
-            LatLong[] waySegment = new LatLong[numberOfWayNodes];
-
+            wayNodes.clear();
             if (doubleDeltaEncoding) {
-                decodeWayNodesDoubleDelta(waySegment, tileLatitude, tileLongitude, readBuffer);
+                decodeWayNodesDoubleDelta(wayNodes, numberOfWayNodes, tileLatitude, tileLongitude, readBuffer);
             } else {
-                decodeWayNodesSingleDelta(waySegment, tileLatitude, tileLongitude, readBuffer);
+                decodeWayNodesSingleDelta(wayNodes, numberOfWayNodes, tileLatitude, tileLongitude, readBuffer);
             }
 
-            wayCoordinates[coordinateBlock] = waySegment;
+            wayCoordinates[coordinateBlock] = wayNodes.toLatLongs();
         }
 
         return wayCoordinates;
@@ -812,6 +820,7 @@ public class MapFile extends MapDataStore {
                 LOGGER.warning("invalid way data size: " + wayDataSize);
                 return null;
             }
+            int wayEnd = readBuffer.getBufferPosition() + wayDataSize;
 
             if (queryParameters.useTileBitmask) {
                 // get the way tile bitmask (2 bytes)
@@ -836,10 +845,14 @@ public class MapFile extends MapDataStore {
             byte numberOfTags = (byte) (specialByte & WAY_NUMBER_OF_TAGS_BITMASK);
 
             // get the tags from IDs (VBE-U)
-            List<Tag> tags = readBuffer.readTags(wayTags, numberOfTags);
-            if (tags == null) {
+            if (!readBuffer.readTagIds(wayTags, numberOfTags)) {
                 return null;
             }
+            if (queryParameters.acceptedWayTags != null && !readBuffer.hasAcceptedTagId(queryParameters.acceptedWayTags)) {
+                readBuffer.setBufferPosition(wayEnd);
+                continue;
+            }
+            List<Tag> tags = readBuffer.readTagValues(wayTags);
 
             // get the feature bitmask (1 byte)
             byte featureByte = readBuffer.readByte();
@@ -851,6 +864,20 @@ public class MapFile extends MapDataStore {
             boolean featureLabelPosition = (featureByte & WAY_FEATURE_LABEL_POSITION) != 0;
             boolean featureWayDataBlocksByte = (featureByte & WAY_FEATURE_DATA_BLOCKS_BYTE) != 0;
             boolean featureWayDoubleDeltaEncoding = (featureByte & WAY_FEATURE_DOUBLE_DELTA_ENCODING) != 0;
+
+            boolean isSelected;
+            if (Selector.ALL == selector) {
+                isSelected = true;
+            } else if (Selector.NAMED_WAYS == selector) {
+                isSelected = featureName;
+            } else {
+                isSelected = featureName || featureHouseNumber || featureRef || wayAsLabelTagFilter(tags);
+            }
+            if (!isSelected) {
+                // skip the rest of the way without decoding its nodes
+                readBuffer.setBufferPosition(wayEnd);
+                continue;
+            }
 
             // check if the way has a name
             if (featureName) {
@@ -867,6 +894,11 @@ public class MapFile extends MapDataStore {
                 tags.add(new Tag(TAG_KEY_REF, readBuffer.readUTF8EncodedString()));
             }
 
+            if (queryParameters.wayFilter != null && !queryParameters.wayFilter.accepts(tags)) {
+                readBuffer.setBufferPosition(wayEnd);
+                continue;
+            }
+
             int[] labelPosition = null;
             if (featureLabelPosition) {
                 labelPosition = readOptionalLabelPosition(readBuffer);
@@ -879,19 +911,18 @@ public class MapFile extends MapDataStore {
             }
 
             for (int wayDataBlock = 0; wayDataBlock < wayDataBlocks; ++wayDataBlock) {
-                LatLong[][] wayNodes = processWayDataBlock(tileLatitude, tileLongitude, featureWayDoubleDeltaEncoding, readBuffer);
+                LatLong[][] wayNodes = processWayDataBlock(tileLatitude, tileLongitude, featureWayDoubleDeltaEncoding,
+                        queryParameters.wayNodes, readBuffer);
                 if (wayNodes != null) {
                     if (filterRequired && wayFilterEnabled && !wayFilterBbox.intersectsArea(wayNodes)) {
                         continue;
                     }
-                    if (Selector.ALL == selector || featureName || featureHouseNumber || featureRef || wayAsLabelTagFilter(tags)) {
-                        LatLong labelLatLong = null;
-                        if (labelPosition != null) {
-                            labelLatLong = new LatLong(wayNodes[0][0].latitude + LatLongUtils.microdegreesToDegrees(labelPosition[1]),
-                                    wayNodes[0][0].longitude + LatLongUtils.microdegreesToDegrees(labelPosition[0]));
-                        }
-                        ways.add(new Way(layer, tags, wayNodes, labelLatLong, sourceTile));
+                    LatLong labelLatLong = null;
+                    if (labelPosition != null) {
+                        labelLatLong = new LatLong(wayNodes[0][0].latitude + LatLongUtils.microdegreesToDegrees(labelPosition[1]),
+                                wayNodes[0][0].longitude + LatLongUtils.microdegreesToDegrees(labelPosition[0]));
                     }
+                    ways.add(new Way(layer, tags, wayNodes, labelLatLong, sourceTile));
                 }
             }
         }
@@ -949,13 +980,34 @@ public class MapFile extends MapDataStore {
         return readMapData(upperLeft, lowerRight, Selector.ALL);
     }
 
+    @Override
+    public MapReadResult readNamedWays(Tile upperLeft, Tile lowerRight, TagFilter filter) {
+        Tag[] wayTags = this.mapFileHeader.getMapFileInfo().wayTags;
+        QueryParameters queryParameters = new QueryParameters();
+        queryParameters.acceptedWayTags = new boolean[wayTags.length];
+        for (int i = 0; i < wayTags.length; ++i) {
+            queryParameters.acceptedWayTags[i] = filter.accepts(wayTags[i]);
+        }
+        return readMapData(upperLeft, lowerRight, Selector.NAMED_WAYS, queryParameters);
+    }
+
+    @Override
+    public MapReadResult readMapData(Tile upperLeft, Tile lowerRight, WayFilter wayFilter) {
+        QueryParameters queryParameters = new QueryParameters();
+        queryParameters.wayFilter = wayFilter;
+        return readMapData(upperLeft, lowerRight, Selector.ALL, queryParameters);
+    }
+
     private MapReadResult readMapData(Tile upperLeft, Tile lowerRight, Selector selector) {
+        return readMapData(upperLeft, lowerRight, selector, new QueryParameters());
+    }
+
+    private MapReadResult readMapData(Tile upperLeft, Tile lowerRight, Selector selector, QueryParameters queryParameters) {
         if (upperLeft.tileX > lowerRight.tileX || upperLeft.tileY > lowerRight.tileY) {
             new IllegalArgumentException("upperLeft tile must be above and left of lowerRight tile");
         }
 
         try {
-            QueryParameters queryParameters = new QueryParameters();
             queryParameters.queryZoomLevel = this.mapFileHeader.getQueryZoomLevel(upperLeft.zoomLevel, getMapCallback());
 
             // get and check the sub-file for the query zoom level
@@ -965,6 +1017,8 @@ public class MapFile extends MapDataStore {
                 return null;
             }
 
+            // Named ways are used to find out which ways are connected, which is only possible with all nodes.
+            queryParameters.wayNodes = new WayNodeBuffer(upperLeft.mapSize, Selector.NAMED_WAYS == selector ? 0 : wayNodeTolerance);
             queryParameters.calculateBaseTiles(upperLeft, lowerRight, subFileParameter);
             queryParameters.calculateBlocks(subFileParameter);
 
@@ -1112,6 +1166,8 @@ public class MapFile extends MapDataStore {
         /** Only POI data */
         POIS,
         /** POI data and ways that have a name */
-        NAMED
+        NAMED,
+        /** Only ways that have a name */
+        NAMED_WAYS
     }
 }

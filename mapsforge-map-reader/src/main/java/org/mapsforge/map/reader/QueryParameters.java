@@ -16,6 +16,7 @@
 package org.mapsforge.map.reader;
 
 import org.mapsforge.core.model.Tile;
+import org.mapsforge.map.datastore.WayFilter;
 import org.mapsforge.map.reader.header.SubFileParameter;
 
 class QueryParameters {
@@ -30,6 +31,17 @@ class QueryParameters {
     long toBlockX;
     long toBlockY;
     boolean useTileBitmask;
+    WayNodeBuffer wayNodes;
+
+    /**
+     * Whether ways with each tag ID should be read (may be null to read all of them).
+     */
+    boolean[] acceptedWayTags;
+
+    /**
+     * May be null to read all ways.
+     */
+    WayFilter wayFilter;
 
 
     public void calculateBaseTiles(Tile tile, SubFileParameter subFileParameter) {

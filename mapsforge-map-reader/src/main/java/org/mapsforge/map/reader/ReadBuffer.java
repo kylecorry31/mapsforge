@@ -41,10 +41,13 @@ public class ReadBuffer {
 
     private byte[] bufferData;
     private int bufferPosition;
+    private int bufferSize;
     private ByteBuffer bufferWrapper;
     private final FileChannel inputChannel;
 
-    private final List<Integer> tagIds = new ArrayList<>();
+    // The number of tags is stored in 4 bits.
+    private final int[] tagIds = new int[16];
+    private int tagCount;
 
     ReadBuffer(FileChannel inputChannel) {
         this.inputChannel = inputChannel;
@@ -97,7 +100,9 @@ public class ReadBuffer {
 
         // reset the buffer position and read the data into the buffer
         this.bufferPosition = 0;
+        this.bufferSize = length;
         this.bufferWrapper.clear();
+        this.bufferWrapper.limit(length);
 
         return this.inputChannel.read(this.bufferWrapper) == length;
     }
@@ -130,7 +135,9 @@ public class ReadBuffer {
 
         // reset the buffer position and read the data into the buffer
         this.bufferPosition = 0;
+        this.bufferSize = length;
         this.bufferWrapper.clear();
+        this.bufferWrapper.limit(length);
 
         // Positional reads leave the channel position alone, so concurrent readers need no lock.
         return this.inputChannel.read(this.bufferWrapper, offset) == length;
@@ -200,22 +207,46 @@ public class ReadBuffer {
     }
 
     List<Tag> readTags(Tag[] tagsArray, byte numberOfTags) {
-        tagIds.clear();
+        return readTagIds(tagsArray, numberOfTags) ? readTagValues(tagsArray) : null;
+    }
 
-        int maxTag = tagsArray.length;
-
+    /**
+     * Reads the IDs of the tags of an element. Must be followed by {@link #readTagValues(Tag[])} to read the
+     * rest of the element.
+     *
+     * @return false if an ID is invalid.
+     */
+    boolean readTagIds(Tag[] tagsArray, byte numberOfTags) {
+        this.tagCount = 0;
         for (byte tagIndex = numberOfTags; tagIndex != 0; --tagIndex) {
             int tagId = readUnsignedInt();
-            if (tagId < 0 || tagId >= maxTag) {
+            if (tagId < 0 || tagId >= tagsArray.length) {
                 LOGGER.warning("invalid tag ID: " + tagId);
-                return null;
+                return false;
             }
-            tagIds.add(tagId);
+            this.tagIds[this.tagCount++] = tagId;
         }
+        return true;
+    }
 
-        List<Tag> tags = new ArrayList<>();
-        for (int tagId : tagIds) {
-            Tag tag = tagsArray[tagId];
+    /**
+     * @param acceptedTagIds whether each tag ID is accepted.
+     * @return true if any of the last read tag IDs is accepted.
+     */
+    boolean hasAcceptedTagId(boolean[] acceptedTagIds) {
+        for (int i = 0; i < this.tagCount; ++i) {
+            if (acceptedTagIds[this.tagIds[i]]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    List<Tag> readTagValues(Tag[] tagsArray) {
+        // Room for a name and a reference, which are added later.
+        List<Tag> tags = new ArrayList<>(this.tagCount + 2);
+        for (int i = 0; i < this.tagCount; ++i) {
+            Tag tag = tagsArray[this.tagIds[i]];
             // Decode variable values of tags
             if (tag.value.length() == 2 && tag.value.charAt(0) == '%') {
                 String value = tag.value;
@@ -302,7 +333,7 @@ public class ReadBuffer {
      * @return the current size of the read buffer.
      */
     int getBufferSize() {
-        return this.bufferData.length;
+        return this.bufferSize;
     }
 
     /**

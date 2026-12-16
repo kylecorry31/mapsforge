@@ -99,4 +99,43 @@ public class MapFileWithDataTest {
 
         mapFile.close();
     }
+
+    @Test
+    public void readsOnlyWaysAcceptedByWayFilter() {
+        MapFile mapFile = new MapFile(MAP_FILE);
+        Tile tile = getTile();
+
+        MapReadResult accepted = mapFile.readMapData(tile, tile, tags -> tags.contains(new Tag("ref=äöü")));
+        MapReadResult rejected = mapFile.readMapData(tile, tile, tags -> false);
+
+        Assert.assertEquals(1, accepted.pois.size());
+        Assert.assertEquals(1, accepted.ways.size());
+        checkWay(accepted.ways.get(0));
+        Assert.assertEquals(1, rejected.pois.size());
+        Assert.assertTrue(rejected.ways.isEmpty());
+
+        mapFile.close();
+    }
+
+    @Test
+    public void readsOnlyNamedWaysAcceptedByTagFilter() {
+        MapFile mapFile = new MapFile(MAP_FILE);
+        Tile tile = getTile();
+
+        MapReadResult accepted = mapFile.readNamedWays(tile, tile, tag -> tag.equals(new Tag("highway=motorway")));
+        MapReadResult rejected = mapFile.readNamedWays(tile, tile, tag -> tag.key.equals("waterway"));
+
+        Assert.assertTrue(accepted.pois.isEmpty());
+        Assert.assertEquals(1, accepted.ways.size());
+        checkWay(accepted.ways.get(0));
+        Assert.assertTrue(rejected.ways.isEmpty());
+
+        mapFile.close();
+    }
+
+    private static Tile getTile() {
+        int tileX = MercatorProjection.longitudeToTileX(0.04, ZOOM_LEVEL_MAX);
+        int tileY = MercatorProjection.latitudeToTileY(0.04, ZOOM_LEVEL_MAX);
+        return new Tile(tileX, tileY, ZOOM_LEVEL_MAX, 256);
+    }
 }

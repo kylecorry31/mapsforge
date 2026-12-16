@@ -247,6 +247,61 @@ public class MultiMapDataStore extends MapDataStore {
     }
 
     @Override
+    public MapReadResult readNamedWays(Tile upperLeft, Tile lowerRight, TagFilter filter) {
+        return readArea(upperLeft, lowerRight, mdb -> mdb.readNamedWays(upperLeft, lowerRight, filter));
+    }
+
+    @Override
+    public MapReadResult readMapData(Tile upperLeft, Tile lowerRight, WayFilter wayFilter) {
+        return readArea(upperLeft, lowerRight, mdb -> mdb.readMapData(upperLeft, lowerRight, wayFilter));
+    }
+
+    private interface AreaReader {
+        MapReadResult read(MapDataStore mapDataStore);
+    }
+
+    private MapReadResult readArea(Tile upperLeft, Tile lowerRight, AreaReader reader) {
+        BoundingBox area = upperLeft.getBoundingBox().extendBoundingBox(lowerRight.getBoundingBox());
+        switch (this.dataPolicy) {
+            case RETURN_FIRST:
+                for (MapDataStore mdb : mapDatabases) {
+                    if (mdb.supportsArea(area, upperLeft.zoomLevel)) {
+                        return reader.read(mdb);
+                    }
+                }
+                return null;
+            case RETURN_ALL:
+                return readAllInArea(area, upperLeft.zoomLevel, reader);
+            case DEDUPLICATE:
+                return readAllInArea(area, upperLeft.zoomLevel, reader).deduplicate();
+        }
+        throw new IllegalStateException("Invalid data policy for multi map database");
+    }
+
+    private MapReadResult readAllInArea(BoundingBox area, byte zoomLevel, AreaReader reader) {
+        MapReadResult mapReadResult = new MapReadResult();
+        boolean isTileFilled = false;
+        for (MapDataStore mdb : mapDatabases) {
+            if (isTileFilled && mdb.getPriority() < 0) {
+                break;
+            }
+
+            if (mdb.supportsArea(area, zoomLevel)) {
+                MapReadResult result = reader.read(mdb);
+                if (result == null) {
+                    continue;
+                }
+                mapReadResult.add(result);
+            }
+
+            if (mdb.supportsFullArea(area, zoomLevel)) {
+                isTileFilled = true;
+            }
+        }
+        return mapReadResult;
+    }
+
+    @Override
     public MapReadResult readMapData(Tile tile) {
         switch (this.dataPolicy) {
             case RETURN_FIRST:

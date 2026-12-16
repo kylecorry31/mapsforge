@@ -124,6 +124,64 @@ public abstract class MapDataStore {
     }
 
     /**
+     * Reads the named ways in an area that have at least one tag accepted by the filter. POIs are not read.
+     * <p>
+     * The default implementation reads all named items and then removes the others. Implementations should
+     * override it if they can skip the other items while reading.
+     *
+     * @param upperLeft  tile that defines the upper left corner of the requested area.
+     * @param lowerRight tile that defines the lower right corner of the requested area.
+     * @param filter     selects the ways to read.
+     * @return the matching ways (may be null if the area can't be read).
+     */
+    public MapReadResult readNamedWays(Tile upperLeft, Tile lowerRight, TagFilter filter) {
+        MapReadResult namedItems = readNamedItems(upperLeft, lowerRight);
+        if (namedItems == null) {
+            return null;
+        }
+        MapReadResult result = new MapReadResult();
+        for (Way way : namedItems.ways) {
+            boolean isNamed = false;
+            boolean isAccepted = false;
+            for (Tag tag : way.tags) {
+                isNamed |= "name".equals(tag.key);
+                isAccepted |= filter.accepts(tag);
+            }
+            if (isNamed && isAccepted) {
+                result.ways.add(way);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Reads the POIs in an area and the ways that are accepted by the filter.
+     * <p>
+     * The default implementation reads all items and then removes the others. Implementations should
+     * override it if they can skip the other items while reading.
+     *
+     * @param upperLeft  tile that defines the upper left corner of the requested area.
+     * @param lowerRight tile that defines the lower right corner of the requested area.
+     * @param wayFilter  selects the ways to read.
+     * @return the POIs and matching ways (may be null if the area can't be read).
+     */
+    public MapReadResult readMapData(Tile upperLeft, Tile lowerRight, WayFilter wayFilter) {
+        MapReadResult mapData = readMapData(upperLeft, lowerRight);
+        if (mapData == null) {
+            return null;
+        }
+        MapReadResult result = new MapReadResult();
+        result.isWater = mapData.isWater;
+        result.pois.addAll(mapData.pois);
+        for (Way way : mapData.ways) {
+            if (wayFilter.accepts(way.tags)) {
+                result.ways.add(way);
+            }
+        }
+        return result;
+    }
+
+    /**
      * Returns the timestamp of the data used to render a specific tile.
      *
      * @param tile A tile.

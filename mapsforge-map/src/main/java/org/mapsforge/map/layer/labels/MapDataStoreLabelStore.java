@@ -44,7 +44,7 @@ public class MapDataStoreLabelStore implements LabelStore {
 
         this.textScale = textScale;
         this.renderThemeFuture = renderThemeFuture;
-        this.standardRenderer = new StandardRenderer(mapDataStore, graphicFactory, true);
+        this.standardRenderer = new StandardRenderer(mapDataStore, graphicFactory, true, false, null, false);
         this.displayModel = displayModel;
     }
 
@@ -65,7 +65,7 @@ public class MapDataStoreLabelStore implements LabelStore {
             RendererJob rendererJob = new RendererJob(upperLeft, this.standardRenderer.mapDataStore, this.renderThemeFuture, this.displayModel, this.textScale, true, true);
             RenderContext renderContext = new RenderContext(rendererJob, standardRenderer.graphicFactory);
 
-            MapReadResult mapReadResult = this.standardRenderer.mapDataStore.readMapData(upperLeft, lowerRight);
+            MapReadResult mapReadResult = this.standardRenderer.readMapData(renderContext, upperLeft, lowerRight);
 
             if (mapReadResult == null) {
                 return new ArrayList<>();

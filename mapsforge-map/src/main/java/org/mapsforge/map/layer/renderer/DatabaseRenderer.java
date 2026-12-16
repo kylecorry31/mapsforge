@@ -93,7 +93,9 @@ public class DatabaseRenderer extends StandardRenderer {
     public DatabaseRenderer(MapDataStore mapDataStore, GraphicFactory graphicFactory, TileCache tileCache,
                             LabelStore labelStore, boolean renderLabels, boolean cacheLabels,
                             HillsRenderConfig hillsRenderConfig, boolean omitTileBoundarySegments) {
-        super(mapDataStore, graphicFactory, renderLabels || cacheLabels, hillsRenderConfig, omitTileBoundarySegments);
+        // A MapDataStoreLabelStore creates the labels itself, so labels created while rendering the shapes would never be used.
+        super(mapDataStore, graphicFactory, (renderLabels || cacheLabels) && !(labelStore instanceof MapDataStoreLabelStore),
+                hillsRenderConfig, omitTileBoundarySegments);
         this.tileCache = tileCache;
         this.labelStore = labelStore;
         this.renderLabels = renderLabels;
@@ -115,7 +117,7 @@ public class DatabaseRenderer extends StandardRenderer {
                 TileBitmap bitmap = null;
 
                 if (this.mapDataStore != null) {
-                    MapReadResult mapReadResult = this.mapDataStore.readMapData(rendererJob.tile);
+                    MapReadResult mapReadResult = readMapData(renderContext, rendererJob.tile, rendererJob.tile);
                     processReadMapData(renderContext, mapReadResult);
                 }
 

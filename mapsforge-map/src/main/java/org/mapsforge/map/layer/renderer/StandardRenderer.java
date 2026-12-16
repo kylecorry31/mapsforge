@@ -24,6 +24,7 @@ import org.mapsforge.core.model.LatLong;
 import org.mapsforge.core.model.Point;
 import org.mapsforge.core.model.Rectangle;
 import org.mapsforge.core.model.Tag;
+import org.mapsforge.core.model.Tile;
 import org.mapsforge.core.util.MercatorProjection;
 import org.mapsforge.core.util.Parameters;
 import org.mapsforge.map.datastore.MapDataStore;
@@ -49,6 +50,7 @@ public class StandardRenderer {
     public final HillsRenderConfig hillsRenderConfig;
     public final MapDataStore mapDataStore;
     protected final boolean renderLabels;
+    protected final boolean renderShapes;
     protected final boolean omitTileBoundarySegments;
 
     protected final MyRenderCallback renderCallback = new MyRenderCallback();
@@ -88,9 +90,28 @@ public class StandardRenderer {
                             boolean renderLabels,
                             HillsRenderConfig hillsRenderConfig,
                             boolean omitTileBoundarySegments) {
+        this(mapDataStore, graphicFactory, renderLabels, true, hillsRenderConfig, omitTileBoundarySegments);
+    }
+
+    /**
+     * Constructs a new StandardRenderer.
+     *
+     * @param mapDataStore      the MapDataStore from which the map data will be read.
+     * @param renderLabels      whether captions, symbols and path texts are added to the render context.
+     * @param renderShapes      whether areas, lines and circles are added to the render context.
+     * @param hillsRenderConfig optional relief shading support.
+     * @param omitTileBoundarySegments whether to omit segments that match a tile boundary. This fixes the scenario where ways render lines along tile borders when not intended. If a line intentionally runs along a tile border, it will not be rendered.
+     */
+    public StandardRenderer(MapDataStore mapDataStore,
+                            GraphicFactory graphicFactory,
+                            boolean renderLabels,
+                            boolean renderShapes,
+                            HillsRenderConfig hillsRenderConfig,
+                            boolean omitTileBoundarySegments) {
         this.mapDataStore = mapDataStore;
         this.graphicFactory = graphicFactory;
         this.renderLabels = renderLabels;
+        this.renderShapes = renderShapes;
         this.hillsRenderConfig = hillsRenderConfig;
         this.omitTileBoundarySegments = omitTileBoundarySegments;
     }
@@ -161,6 +182,14 @@ public class StandardRenderer {
         }
     }
 
+    /**
+     * Reads the POIs and ways in an area that can be rendered with the theme.
+     */
+    public MapReadResult readMapData(final RenderContext renderContext, Tile upperLeft, Tile lowerRight) {
+        return this.mapDataStore.readMapData(upperLeft, lowerRight,
+                tags -> renderContext.renderTheme.hasWayInstruction(tags, upperLeft.zoomLevel, renderShapes, renderLabels));
+    }
+
     public void processReadMapData(final RenderContext renderContext, MapReadResult mapReadResult) {
         if (mapReadResult == null) {
             return;
@@ -199,11 +228,22 @@ public class StandardRenderer {
         return renderCallback;
     }
 
+    private static boolean isVisible(Paint paint) {
+        return paint != null && !paint.isTransparent();
+    }
+
     public class MyRenderCallback implements RenderCallback {
         @Override
         public void renderArea(final RenderContext renderContext, Paint fill, Paint stroke, int level, PolylineContainer way) {
-            renderContext.addToCurrentDrawingLayer(level, new ShapePaintContainer(way, stroke, 0f, Curve.NO, omitTileBoundarySegments));
-            renderContext.addToCurrentDrawingLayer(level, new ShapePaintContainer(way, fill));
+            if (!renderShapes) {
+                return;
+            }
+            if (isVisible(stroke)) {
+                renderContext.addToCurrentDrawingLayer(level, new ShapePaintContainer(way, stroke, 0f, Curve.NO, omitTileBoundarySegments));
+            }
+            if (isVisible(fill)) {
+                renderContext.addToCurrentDrawingLayer(level, new ShapePaintContainer(way, fill));
+            }
         }
 
         @Override
@@ -234,6 +274,9 @@ public class StandardRenderer {
 
         @Override
         public void renderPointOfInterestCircle(final RenderContext renderContext, float radius, Paint fill, Paint stroke, int level, PointOfInterest poi) {
+            if (!renderShapes) {
+                return;
+            }
             Point poiPosition = MercatorProjection.getPixelRelativeToTile(poi.position, renderContext.rendererJob.tile);
             renderContext.addToCurrentDrawingLayer(level, new ShapePaintContainer(new CircleContainer(poiPosition, radius), stroke));
             renderContext.addToCurrentDrawingLayer(level, new ShapePaintContainer(new CircleContainer(poiPosition, radius), fill));
@@ -249,6 +292,9 @@ public class StandardRenderer {
 
         @Override
         public void renderWay(final RenderContext renderContext, Paint stroke, float dy, Curve curveStyle, int level, PolylineContainer way) {
+            if (!renderShapes) {
+                return;
+            }
             renderContext.addToCurrentDrawingLayer(level, new ShapePaintContainer(way, stroke, dy, curveStyle, omitTileBoundarySegments && way.isClosedWay() && way.getSourceTile() != null));
         }
 

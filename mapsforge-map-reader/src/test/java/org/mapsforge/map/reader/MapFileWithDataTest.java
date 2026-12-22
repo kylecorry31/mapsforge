@@ -138,4 +138,25 @@ public class MapFileWithDataTest {
         int tileY = MercatorProjection.latitudeToTileY(0.04, ZOOM_LEVEL_MAX);
         return new Tile(tileX, tileY, ZOOM_LEVEL_MAX, 256);
     }
+
+    @Test
+    public void wayNodeToleranceOnlyAppliesToItsOwnMapFile() {
+        MapFile simplified = new MapFile(MAP_FILE);
+        MapFile complete = new MapFile(MAP_FILE);
+        simplified.wayNodeTolerance = 1000;
+
+        Assert.assertEquals(2, countWayNodes(simplified));
+        Assert.assertEquals(3, countWayNodes(complete));
+
+        simplified.close();
+        complete.close();
+    }
+
+    private static int countWayNodes(MapFile mapFile) {
+        byte zoomLevel = ZOOM_LEVEL_MIN;
+        int tileX = MercatorProjection.longitudeToTileX(0.04, zoomLevel);
+        int tileY = MercatorProjection.latitudeToTileY(0.04, zoomLevel);
+        MapReadResult mapReadResult = mapFile.readMapData(new Tile(tileX, tileY, zoomLevel, 256));
+        return new ArrayList<>(mapReadResult.ways).get(0).latLongs[0].length;
+    }
 }

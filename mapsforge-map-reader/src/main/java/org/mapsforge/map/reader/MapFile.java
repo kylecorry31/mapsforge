@@ -181,7 +181,7 @@ public class MapFile extends MapDataStore {
      * at the requested zoom level. This leads to performance gains, but 0 is required to read all nodes. It does not
      * apply to {@link #readNamedWays(Tile, Tile, TagFilter)}.
      */
-    public static double wayNodeTolerance = 0;
+    public double wayNodeTolerance = 0;
 
     private final IndexCache databaseIndexCache;
     private final long fileSize;
@@ -1018,7 +1018,7 @@ public class MapFile extends MapDataStore {
             }
 
             // Named ways are used to find out which ways are connected, which is only possible with all nodes.
-            queryParameters.wayNodes = new WayNodeBuffer(upperLeft.mapSize, Selector.NAMED_WAYS == selector ? 0 : wayNodeTolerance);
+            queryParameters.wayNodes = new WayNodeBuffer(upperLeft.mapSize, Selector.NAMED_WAYS == selector ? 0 : this.wayNodeTolerance);
             queryParameters.calculateBaseTiles(upperLeft, lowerRight, subFileParameter);
             queryParameters.calculateBlocks(subFileParameter);
 
